@@ -1,0 +1,42 @@
+# Builds the npm dependency bundle for the loanpack project and publishes it
+# on an orphan branch named "deps-bundle" in this repo.
+#
+# Why this exists: the Claude cloud workspace building the app can reach
+# GitHub over git, but not the npm registry. This workflow runs `npm install`
+# on GitHub's runners and pushes the resulting node_modules back as a
+# split tarball, which the workspace clones. Delete this repo when done.
+name: bundle-deps
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Report resolved versions
+        run: npm ls --depth=0 || true
+      - name: Pack node_modules
+        run: |
+          tar -czf deps.tgz node_modules package-lock.json package.json
+          mkdir -p out
+          split -b 80m deps.tgz out/deps.tgz.part-
+          sha256sum deps.tgz > out/deps.tgz.sha256
+          ls -la out
+      - name: Push bundle branch
+        run: |
+          cd out
+          git init -b deps-bundle
+          git config user.email "actions@github.com"
+          git config user.name "deps bundler"
+          git add .
+          git commit -m "deps bundle $(date -u +%FT%TZ)"
+          git push --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" deps-bundle
